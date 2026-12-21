@@ -11,7 +11,18 @@ namespace NPCodex.AI;
 internal static class NpcContactGroundingCheck
 {
     private static readonly Regex Capitalized = new(
-        @"\b[A-Z][a-z]{2,}\b", RegexOptions.CultureInvariant);
+        @"\b[\p{Lu}][\p{Ll}\p{M}]{1,}\b", RegexOptions.CultureInvariant);
+
+    // A sentence-opening word is not automatically a proper name. Only
+    // treat one as a candidate when the following words suggest a claim
+    // about a person, or the candidate is a known campaign name.
+    private static readonly Regex PersonPredicate = new(
+        @"^\s+(?:would|could|can|is|has|knows|will|might|should|works|was|offers)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ReferralPrefix = new(
+        @"\b(?:recommend|hire|recruit|choose|contact|ask|try|send for|start with|go with|speak (?:to|with)|talk to|look for|seek out)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly HashSet<string> ProseWords = new(
         StringComparer.OrdinalIgnoreCase)
@@ -21,6 +32,8 @@ internal static class NpcContactGroundingCheck
         "Because","Perhaps","Maybe","Certainly","Actually","However",
         "Besides","Just","Still","First","Next","Otherwise","Instead",
         "Very","Sure","What","Who","Which","Why","How","Let",
+        "It","He","She","They","We","You","Someone","Anyone","Nobody",
+        "Everyone","Nothing","Something","One","There","Here",
         "I'd","I've","You're","We're","I'll","He's","She's"
     };
 
@@ -35,15 +48,34 @@ internal static class NpcContactGroundingCheck
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return null;
 
-        var sources=evidence.Append(question).ToArray();
-        var knownNames=index.Characters.Select(c=>c.Name)
-            .Concat(index.Aliases.Select(a=>a.Alias)).ToArray();
-        foreach(Match m in Capitalized.Matches(reply))
+        // Campaign names are an identity index, not a list of names known
+        // by this NPC. Only names supported by already selected NPC evidence
+        // (or an eligible alias of such a name) can ground a recommendation.
+        var sources = evidence.ToArray();
+        var knownNames = index.Characters.Select(c => c.Name)
+            .Concat(index.Aliases.Select(a => a.Alias)).ToArray();
+        var supportedNames = index.Characters
+            .Select(c => CampaignNameMatcher.NamesOf(index, c.CharacterId))
+            .Where(variants => variants.Any(name =>
+                sources.Any(source => ContainsWord(source, name))))
+            .SelectMany(variants => variants).ToArray();
+
+        foreach (Match m in Capitalized.Matches(reply))
         {
-            if(ProseWords.Contains(m.Value)) continue;
-            if(IsStartOfSentence(reply,m.Index)) continue;
-            if(knownNames.Any(name=>ContainsWord(name,m.Value))) continue;
-            if(sources.Any(text=>ContainsWord(text,m.Value))) continue;
+            if (ProseWords.Contains(m.Value)) continue;
+            var isKnown = knownNames.Any(name => ContainsWord(name, m.Value));
+            var startsSentence = IsStartOfSentence(reply, m.Index);
+            var directReferral = ReferralPrefix.IsMatch(reply[..m.Index]);
+            var personClaim = startsSentence &&
+                PersonPredicate.IsMatch(reply[(m.Index + m.Length)..]);
+            if (startsSentence && !isKnown && !personClaim) continue;
+            if (supportedNames.Any(name => ContainsWord(name, m.Value))) continue;
+            if (sources.Any(source => ContainsWord(source, m.Value))) continue;
+
+            // The current question may introduce a name or location to
+            // acknowledge. It is NOT sufficient to recommend that person.
+            if (!directReferral && !personClaim && ContainsWord(question, m.Value))
+                continue;
             return m.Value;
         }
         return null;
@@ -58,8 +90,9 @@ internal static class NpcContactGroundingCheck
     {
         for(int i=index-1;i>=0;i--)
         {
-            if(char.IsWhiteSpace(reply[i])) continue;
-            return reply[i] is '.' or '!' or '?' or '\n';
+            if (reply[i] is '\n' or '\r') return true;
+            if (char.IsWhiteSpace(reply[i]) || reply[i] is '"' or '“' or '”') continue;
+            return reply[i] is '.' or '!' or '?';
         }
         return true;
     }
@@ -71,8 +104,8 @@ internal static class NpcContactGroundingCheck
             @"\b(scout|scouts|hiring|hire|contract|map|mapmaker|cartographer)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return false;
-        bool broker=relevant.Any(r=>Regex.IsMatch(r.Description,
-            @"\b(responsible for hiring|arranges? (?:the )?scouts?|middle[ -]?m[ae]n|intermediar|broker)\b",
+        bool broker=relevant.Any(r=>!r.IsSecret && Regex.IsMatch(r.Description,
+            @"\b(responsible for hiring|arranges? (?:the )?scouts?|middle[ -]?m[ae]n|intermediar(?:y|ies)|broker)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
         if(!broker) return false;
 
@@ -87,39 +120,38 @@ internal static class NpcContactGroundingCheck
     }
 
     internal static string CautiousBrokerReply(
-        string style,IReadOnlyList<NpcRelationship> relevant,
-        CampaignCharacterNames index)
+        string style, string question, IReadOnlyList<NpcRelationship> relevant,
+        CampaignCharacterNames index, short listenerDisposition = 0)
     {
-        var preferred=relevant.FirstOrDefault(r=>
-            Regex.IsMatch(r.Description,
-                @"\b(first pick|first choice|preferred|go-to)\b",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-            && Regex.IsMatch(r.Description,@"\bscouts?\b",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
-        var knownName=preferred is null ? null :
-            CampaignNameMatcher.NamesOf(index,preferred.TargetId)
-                .FirstOrDefault(n=>Regex.IsMatch(preferred.Description,
-                    $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(n)}(?![\p{{L}}\p{{N}}])",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            ??preferred.TargetName;
+        // The old repair template was written for the Mira/Red example.
+        // Keep the supported scout referral only for an actual scout request;
+        // do not infer a preferred contact for any other occupation.
+        var scoutQuestion = Regex.IsMatch(question, @"\bscouts?\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        string? knownName = null;
+        if (scoutQuestion)
+        {
+            foreach (var relationship in relevant.Where(r => !r.IsSecret))
+            {
+                // Only an explicit affirmative current preference about this
+                // character is strong enough for the deterministic fallback.
+                // Other wordings remain available to the model; if uncertain,
+                // the fallback must not turn them into a new factual assertion.
+                var names = CampaignNameMatcher.NamesOf(index, relationship.TargetId);
+                knownName = names.FirstOrDefault(name => Regex.IsMatch(
+                    relationship.Description,
+                    $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}\s+is\s+(?:my|his|her|their|the)\s+(?:first pick|first choice|preferred|go-to)\s+(?:as\s+(?:a|the)\s+)?scout\b",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+                if (knownName is not null) break;
+            }
+        }
 
-        // Never attribute a commissioning role to an NPC unless the
-        // supplied directed history or dialogue actually establishes it.
-        bool broker=relevant.Any(r=>Regex.IsMatch(r.Description,
-            @"\b(responsible for hiring|arranges? (?:the )?scouts?|middle[ -]?m[ae]n|broker)\b",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
-        if(!broker)
-            return style=="Guarded"
-                ? "I can't recommend anyone I can vouch for."
-                : "I don't have a confirmed scout to recommend. " +
-                  "I would need to check who has experience in the swamps.";
-        // Never fabricate scouting experience with an unmentioned region.
-        if(style=="Guarded")
-            return "I arrange the scouts for that work. I can look into it.";
+        // When a role or contact cannot be established, a general expression
+        // of uncertainty is safer than inventing terrain, services or plans.
+        if (style == "Guarded" || listenerDisposition <= -10)
+            return "I'd need to check before I could recommend anyone.";
         return knownName is null
-            ? "I handle the scouting arrangements for that work. " +
-              "I'll need to check who can cover the swamps before making promises."
-            : $"I handle the scouting arrangements. {knownName} is my first choice. " +
-              "I can ask whether they're familiar with the swamps before committing them.";
+            ? "I don't have a confirmed recommendation. I'd need to check who can do that work."
+            : $"{knownName} is my first choice for that work. I'd need to ask whether they can help.";
     }
 }

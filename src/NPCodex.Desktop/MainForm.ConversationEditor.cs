@@ -123,6 +123,7 @@ public sealed partial class MainForm
 
             var changedMemories = await _database.CorrectConversationMomentAsync(
                 campaignId, original, proposed);
+            InvalidateGeneratedDraft("Historical exchange date/time corrected");
             await LoadRosterHistoryAsync();
             await RefreshSavedSearchesAsync();
             await LoadConversationAsync();

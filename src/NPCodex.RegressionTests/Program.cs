@@ -150,16 +150,17 @@ Check("No broker knowledge means no false contradiction",()=>
 Check("Fallback uses stored nickname and never invents swamp expertise",()=>
 {
     var reply=NpcContactGroundingCheck.CautiousBrokerReply(
-        "Natural",[red,millard],names);
+        "Natural",question,[red,millard],names);
     Assert(reply.Contains("Red") &&
         !reply.Contains("Kael") &&
-        reply.Contains("ask whether",StringComparison.OrdinalIgnoreCase),
-        "Only the recorded preferred contact and an availability check.");
+        reply.Contains("ask whether",StringComparison.OrdinalIgnoreCase) &&
+        !reply.Contains("swamp", StringComparison.OrdinalIgnoreCase),
+        "Only the recorded preferred contact and an availability check, without invented geography.");
 });
 Check("Guarded fallback can withhold a contact without fabricating one",()=>
 {
     var reply=NpcContactGroundingCheck.CautiousBrokerReply(
-        "Guarded",[red,millard],names);
+        "Guarded",question,[red,millard],names);
     Assert(!reply.Contains("Red") && !reply.Contains("Kael"),
         "A guarded NPC may withhold the scout's identity.");
 });
@@ -234,5 +235,265 @@ Check("Statement and memory search literal filters escape punctuation",()=>
     Assert(data.DefaultView.Count==2,"Clearing the filter restores rows.");
 });
 
+// Phase 12A: contact grounding is limited to evidence actually supplied to
+// the replying NPC, not all names in the campaign or the player's assertions.
+Check("A sentence-opening invented referral is detected", () =>
+{
+    var unsupported = NpcContactGroundingCheck.UnsupportedName(
+        question, "Kael would be a perfect scout.", names, [redHistory]);
+    Assert(unsupported == "Kael", $"Expected Kael, got {unsupported ?? "null"}.");
+});
+Check("A name existing in the campaign is not sufficient to recommend them", () =>
+{
+    var unsupported = NpcContactGroundingCheck.UnsupportedName(
+        question, "I'd recommend Davin.", names, [redHistory]);
+    Assert(unsupported == "Davin", "The campaign index does not establish the NPC knows Davin.");
+});
+Check("A question naming a contact is not evidence for a recommendation", () =>
+{
+    var namedQuestion = "Would you recommend Davin?";
+    Assert(NpcContactGroundingCheck.UnsupportedName(
+        namedQuestion, "I'd recommend Davin.", names, [redHistory]) == "Davin",
+        "Player's unsupported question must not introduce a known hire.");
+    Assert(NpcContactGroundingCheck.UnsupportedName(
+        namedQuestion, "I don't know Davin.", names, [redHistory]) is null,
+        "Acknowledging the player's mentioned name is allowed.");
+});
+Check("An eligible alias grounds the same canonical character", () =>
+{
+    Assert(NpcContactGroundingCheck.UnsupportedName(
+        question, "I'd recommend Darrin Reed.", names, [redHistory]) is null,
+        "Red is a unique approved alias for Darrin Reed.");
+});
+Check("Non-scout referrals never receive scout/geography-specific fallbacks", () =>
+{
+    var fallback = NpcContactGroundingCheck.CautiousBrokerReply(
+        "Natural", "Who would you hire to repair a ship?", [red,millard], names);
+    Assert(!fallback.Contains("Red") && !fallback.Contains("scout", StringComparison.OrdinalIgnoreCase)
+        && !fallback.Contains("swamp", StringComparison.OrdinalIgnoreCase),
+        "The same evidence cannot establish a preferred ship repairer.");
+});
+Check("Fallback does not reveal a contact to a distrustful listener", () =>
+{
+    var fallback = NpcContactGroundingCheck.CautiousBrokerReply(
+        "Warm", question, [red,millard], names, -55);
+    Assert(!fallback.Contains("Red"), "A distrustful fallback should withhold the name.");
+});
+Check("Fallback does not select a secret relationship", () =>
+{
+    var privateRed = red with { IsSecret = true };
+    var fallback = NpcContactGroundingCheck.CautiousBrokerReply(
+        "Natural", question, [privateRed], names);
+    Assert(!fallback.Contains("Red"), "Secret source must not supply the name.");
+});
+
+Check("A negated preferred contact is not promoted by the fallback", () =>
+{
+    var negated = red with { Description = "Red is not her first pick as a scout." };
+    var fallback = NpcContactGroundingCheck.CautiousBrokerReply(
+        "Natural", question, [negated], names);
+    Assert(!fallback.Contains("Red"), "Only affirmative current preferences qualify.");
+});
+Check("Contact evidence excludes private and listener-only claims", () =>
+{
+    var hearsay = new ConversationTurn(10, 10, "Kael is an excellent scout.",
+        "I can't confirm that.", DateTime.UnixEpoch);
+    var protectedMemory = new MemoryMatch(100, "Davin is a secret scout.", 3, true, 0.1);
+    var lie = new MemoryMatch(101, "My preferred scout is Voss.", 3, false, 0.2)
+        { KnowledgeStatus = MemoryKnowledgeStatus.CoverStory };
+    var npc = new NpcChatProfile(1, "Mira", "Broker", null, null);
+    var evidence = NpcContactEvidence.Build(
+        [protectedMemory, lie], [red, secret], [hearsay], names, npc, "Rowan",
+        ["Rowan"], allowPreparedLies: false);
+    foreach (var forbidden in new[] { "Kael", "Davin", "Secret Contact", "Voss" })
+        Assert(!evidence.Any(t => t.Contains(forbidden)),
+            $"'{forbidden}' is not eligible to ground a contact.");
+    Assert(evidence.Contains(redHistory) && evidence.Contains("Red") &&
+        evidence.Contains("I can't confirm that."),
+        "Eligible relationships and the NPC's prior words remain available.");
+    var permitted = NpcContactEvidence.Build(
+        [protectedMemory, lie], [red, secret], [hearsay], names, npc, "Rowan",
+        ["Rowan"], allowPreparedLies: true);
+    Assert(permitted.Contains(lie.Content) && !permitted.Contains(protectedMemory.Content),
+        "Explicitly permitted prepared speech can be used; secret data remains excluded.");
+});
+var fixtureTurn = new ConversationTurn(11, 12, "A question", "An approved reply", DateTime.UnixEpoch)
+    { SpeakerCharacterId = 2, WorldDay = -5, WorldTime = new TimeOnly(9, 0) };
+DialogueDraftContext Draft(long campaign = 1, long responder = 1, long listener = 2,
+    long? session = 10, string line = "Question", int day = -5, int hour = 9,
+    bool lies = false, bool whisper = false,
+    IEnumerable<long>? roster = null, IEnumerable<ConversationTurn>? history = null)
+    => new(campaign, responder, listener, session, line,
+        new WorldMoment(day, new TimeOnly(hour, 0)), lies, whisper,
+        roster ?? new long[] { 1, 2, 3 }, history ?? new[] { fixtureTurn });
+
+Check("Draft context treats roster as a set and ignores outer whitespace", () =>
+{
+    Assert(Draft().Matches(Draft(line: " Question  ", roster: [3, 2, 1, 3])),
+        "Equivalent scene contexts must match.");
+});
+Check("Draft cannot be approved at a different fictional day or time", () =>
+{
+    var original = Draft();
+    Assert(!original.Matches(Draft(day: -6)) && !original.Matches(Draft(hour: 8)),
+        "Changing fictional time invalidates the candidate.");
+});
+Check("Draft cannot be approved for another campaign, speaker or session", () =>
+{
+    var original = Draft();
+    Assert(!original.Matches(Draft(campaign: 2)) &&
+           !original.Matches(Draft(responder: 3)) &&
+           !original.Matches(Draft(listener: 3)) &&
+           !original.Matches(Draft(session: 20)) &&
+           !original.Matches(Draft(session: null)), "All IDs must match.");
+});
+Check("Draft detects changed utterance, prepared-lie permission and audience", () =>
+{
+    var original = Draft();
+    Assert(!original.Matches(Draft(line: "Different question")) &&
+           !original.Matches(Draft(lies: true)) &&
+           !original.Matches(Draft(whisper: true)) &&
+           !original.Matches(Draft(roster: [1,2])),
+        "Any change can require regeneration.");
+});
+Check("Draft detects corrected or removed conversation history", () =>
+{
+    var original = Draft();
+    Assert(!original.Matches(Draft(history: [fixtureTurn with { WorldDay = 5 }])) &&
+           !original.Matches(Draft(history: [])),
+        "The history's actual content and dates must match, not merely the session ID.");
+});
+Check("Draft context owns a defensive snapshot of mutable inputs", () =>
+{
+    var roster = new List<long> { 1,2,3 };
+    var history = new List<ConversationTurn> { fixtureTurn };
+    var original = Draft(roster: roster, history: history);
+    roster.Clear();
+    history.Clear();
+    Assert(original.Matches(Draft()) && !original.Matches(Draft(roster: roster, history: history)),
+        "Changing original collections must not mutate the stored context.");
+});
+
+ReplyGenerationContext ReplyContext(string style = "Natural", string? prompt = null)
+    => new("System", prompt ?? question, style, "Mira", ["Rowan"], names,
+        [redHistory, millard.Description, "Millard", "Mira", "Rowan"], [red,millard], 0, []);
+
+Check("Clean model draft needs only one call", () =>
+{
+    var model = new ScriptedChatModel("I'd speak with Red.");
+    var option = new NpcReplyGenerator(model).GenerateAsync(ReplyContext(), [])
+        .GetAwaiter().GetResult();
+    Assert(model.Calls == 1 && option.Text == "I'd speak with Red." &&
+        !option.GroundingAdjusted && !option.NeedsSpeakerReview,
+        "A clean draft is not rewritten.");
+});
+Check("Failed grounding retries use bounded evidence-led fallback", () =>
+{
+    var model = new ScriptedChatModel("I'd recommend Kael.", "Davin would be ideal.");
+    var option = new NpcReplyGenerator(model).GenerateAsync(ReplyContext(), [])
+        .GetAwaiter().GetResult();
+    Assert(model.Calls == 2 && option.GroundingAdjusted && option.Text.Contains("Red") &&
+        !option.Text.Contains("Davin") && !option.Text.Contains("Kael"),
+        "One additional grounding call; then an evidence-based fallback.");
+});
+Check("Final speaker review catches perspective regression introduced by grounding retry", () =>
+{
+    var model = new ScriptedChatModel(
+        "I'd recommend Kael.", "Rowan promised to arrange this. I'd recommend Red.");
+    var option = new NpcReplyGenerator(model).GenerateAsync(ReplyContext(), [])
+        .GetAwaiter().GetResult();
+    Assert(model.Calls == 2 && option.GroundingAdjusted && option.NeedsSpeakerReview,
+        "The final draft, not an earlier candidate, controls the review flag.");
+});
+Check("Successful wording repair is checked again for invented contacts", () =>
+{
+    var model = new ScriptedChatModel(
+        "Rowan asked about hiring a scout.",
+        "You asked about hiring a scout. I'd recommend Kael.",
+        "I'd recommend Red.");
+    var option = new NpcReplyGenerator(model).GenerateAsync(ReplyContext(), [])
+        .GetAwaiter().GetResult();
+    Assert(model.Calls == 3 && option.SpeakerWordingAdjusted && option.GroundingAdjusted &&
+        !option.NeedsSpeakerReview && option.Text.Contains("Red"),
+        "A wording repair is not trusted to preserve names without rechecking.");
+});
+Check("An optional retry failure preserves the draft and marks its review issue", () =>
+{
+    var model = new ScriptedChatModel("Rowan promised to return.",
+        new InvalidOperationException("Simulated transport failure"));
+    var option = new NpcReplyGenerator(model).GenerateAsync(
+        ReplyContext(prompt: "What did I promise?"), []).GetAwaiter().GetResult();
+    Assert(model.Calls == 2 && option.NeedsSpeakerReview &&
+        option.Text == "Rowan promised to return.",
+        "Failed perspective retry must not silently clear the warning.");
+});
+Check("Duplicate alternatives remain marked after a failed variation retry", () =>
+{
+    const string text = "I'd recommend Red.";
+    var model = new ScriptedChatModel(text, new InvalidOperationException("Offline"));
+    var option = new NpcReplyGenerator(model).GenerateAsync(ReplyContext("Warm"),
+        [new NpcReplyOption("Natural", text)]).GetAwaiter().GetResult();
+    Assert(model.Calls == 2 && option.NeedsDisclosureReview && option.Text == text,
+        "Optional retry failure must preserve the valid draft with a variation warning.");
+});
+Check("Cancellation before first generation makes no chat request", () =>
+{
+    var model = new ScriptedChatModel("Unused");
+    using var cancellation = new CancellationTokenSource();
+    cancellation.Cancel();
+    try
+    {
+        _ = new NpcReplyGenerator(model).GenerateAsync(ReplyContext(), [],
+            cancellation.Token).GetAwaiter().GetResult();
+        throw new Exception("Expected cancellation.");
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    Assert(model.Calls == 0, "No generation call should start after cancellation.");
+});
+Check("Cancellation from an optional retry is not swallowed", () =>
+{
+    using var cancellation = new CancellationTokenSource();
+    var model = new ScriptedChatModel("I'd recommend Kael.",
+        new Func<string>(() =>
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        }));
+    try
+    {
+        _ = new NpcReplyGenerator(model).GenerateAsync(ReplyContext(), [],
+            cancellation.Token).GetAwaiter().GetResult();
+        throw new Exception("Expected cancellation.");
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    Assert(model.Calls == 2, "Cancellation must terminate the retry pipeline.");
+});
+
 Console.WriteLine($"{passed} passed; {failed} failed.");
 if(failed>0) Environment.ExitCode=1;
+
+
+// Test transport: model calls are deterministic; no database or Ollama needed.
+sealed class ScriptedChatModel(params object[] results) : IChatModel
+{
+    private readonly Queue<object> _results = new(results);
+    public string ModelName => "regression-fixture";
+    public int Calls { get; private set; }
+
+    public Task<string> GenerateAsync(string systemPrompt, string userMessage,
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<ConversationTurn>? approvedHistory = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Calls++;
+        if (_results.Count == 0)
+            throw new InvalidOperationException("Unexpected extra model call.");
+        return _results.Dequeue() switch
+        {
+            string text => Task.FromResult(text),
+            Exception exception => Task.FromException<string>(exception),
+            Func<string> callback => Task.FromResult(callback()),
+            _ => throw new InvalidOperationException("Invalid fixture value.")
+        };
+    }
+}

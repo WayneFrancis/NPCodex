@@ -9,7 +9,7 @@ namespace NPCodex.AI;
 /// Sends a single-turn, non-streaming chat request to a local Ollama model.
 /// Does not save any dialogue or send data to cloud endpoints by default.
 /// </summary>
-public sealed class OllamaChatClient : IDisposable
+public sealed class OllamaChatClient : IChatModel, IDisposable
 {
     private readonly HttpClient _client;
     public string ModelName { get; }

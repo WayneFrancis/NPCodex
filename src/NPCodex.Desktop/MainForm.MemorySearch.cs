@@ -558,6 +558,9 @@ public sealed partial class MainForm
     {
         if (CampaignId is not long campaignId)
             throw new InvalidOperationException("Select a campaign.");
+        // The searchable evidence pool may change even if the memory text
+        // itself did not, so treat any batch attempt as invalidating drafts.
+        InvalidateGeneratedDraft("Memory embedding pool refreshed");
         var result = await _memoryService.EmbedPendingAsync(campaignId, limit: 100);
         _memorySearchInfo.Text =
             $"Embedding pass: {result.Stored} stored, {result.Skipped} skipped. " +

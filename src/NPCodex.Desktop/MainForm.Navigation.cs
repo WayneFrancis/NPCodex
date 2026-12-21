@@ -263,6 +263,7 @@ public sealed partial class MainForm
             // Restore normal automatic hearing when leaving whisper mode.
             if (!_privateExchange.Checked) _memoryRecipients.Items.Clear();
             UpdateRecipientOptions();
+            InvalidateGeneratedDraft("Exchange privacy changed");
         };
     }
 

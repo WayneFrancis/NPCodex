@@ -22,6 +22,11 @@ public sealed partial class MainForm : Form
     private readonly ComboBox _playerCharacters = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TextBox _playerLine = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
     private readonly Button _generate = new() { Text = "Generate 3 replies", AutoSize = true };
+    private readonly Button _cancelGeneration = new()
+    {
+        Text = "Cancel generation", AutoSize = true, Enabled = false
+    };
+    private CancellationTokenSource? _generationCancellation;
     private readonly Label _relationshipStatus = new()
     {
         Dock = DockStyle.Fill,
@@ -62,7 +67,7 @@ public sealed partial class MainForm : Form
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true,
         Text = "Select an NPC to begin.", TextAlign = ContentAlignment.MiddleLeft };
 
-    private NpcDialogueChoices? _latestOptions;
+    private DialogueDraftContext? _generatedDraftContext;
     private NpcMemoryRecord? _editingMemory;
     private bool _ignoreSelectionEvents;
     private bool _busy;
@@ -89,6 +94,7 @@ public sealed partial class MainForm : Form
         Shown += async (_, _) => await RunBusyAsync(LoadCampaignsAsync);
         FormClosed += (_, _) =>
         {
+            _generationCancellation?.Cancel();
             DisposeDictation();
             _chatClient.Dispose();
             _embeddingClient.Dispose();
@@ -151,13 +157,8 @@ public sealed partial class MainForm : Form
         actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var generateRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
         generateRow.Controls.Add(_generate);
+        generateRow.Controls.Add(_cancelGeneration);
         generateRow.Controls.Add(_allowPreparedLies);
-        generateRow.Controls.Add(new Label
-        {
-            Text = "DM-only drafts — nothing is saved until approved.",
-            AutoSize = true,
-            Padding = new Padding(8, 9, 0, 0)
-        });
         actions.Controls.Add(generateRow, 0, 0);
         actions.Controls.Add(_relationshipStatus, 0, 1);
         conversation.Controls.Add(actions, 0, 2);
@@ -299,7 +300,13 @@ public sealed partial class MainForm : Form
         };
         _draftMemoryButton.Click += (_, _) => DraftMemoryFromDialogue();
         _newConversation.Click += async (_, _) => await RunBusyAsync(EndConversationAsync);
-        _generate.Click += async (_, _) => await RunBusyAsync(GenerateAsync);
+        _generate.Click += async (_, _) => await RunBusyAsync(GenerateWithCancellationAsync);
+        _cancelGeneration.Click += (_, _) =>
+        {
+            _cancelGeneration.Enabled = false;
+            _status.Text = "Cancelling dialogue generation...";
+            _generationCancellation?.Cancel();
+        };
         _approve.Click += async (_, _) => await RunBusyAsync(ApproveAsync);
         _memories.SelectedIndexChanged += (_, _) => SelectMemory();
         _newMemoryButton.Click += (_, _) => ClearMemoryEditor();
@@ -436,22 +443,30 @@ public sealed partial class MainForm : Form
         _status.Text = $"Campaign loaded: {world.Characters.Count(c => c.Type == "npc")} NPCs.";
     }
 
-    private async Task LoadConversationAsync()
+    private async Task LoadConversationAsync(CancellationToken cancellationToken = default)
     {
         _activeConversationId = null;
         _approvedTurns = Array.Empty<ConversationTurn>();
         _history.Clear();
         _conversationLabel.Text = "No active conversation — the first approved reply starts one.";
         if (CampaignId is not long campaignId ||
-            ReplyCharacterId is not long npcId) return;
+            ReplyCharacterId is not long npcId)
+        {
+            CheckDraftContext();
+            return;
+        }
 
         var session = await _database.FindOpenConversationAsync(
-            campaignId, npcId, PlayerId);
-        if (session is null) return;
+            campaignId, npcId, PlayerId, cancellationToken);
+        if (session is null)
+        {
+            CheckDraftContext();
+            return;
+        }
 
         _activeConversationId = session.Id;
         _approvedTurns = await _database.GetConversationTurnsAsync(
-            campaignId, npcId, session.Id);
+            campaignId, npcId, session.Id, cancellationToken);
         _conversationLabel.Text = $"Conversation #{session.Id} — {_approvedTurns.Count} approved exchanges";
 
         var sb = new System.Text.StringBuilder();
@@ -474,6 +489,7 @@ public sealed partial class MainForm : Form
         _history.Text = sb.ToString();
         _history.SelectionStart = _history.TextLength;
         _history.ScrollToCaret();
+        CheckDraftContext();
     }
 
     private async Task EndConversationAsync()
@@ -574,6 +590,7 @@ public sealed partial class MainForm : Form
             knowledgeStatus: SelectedMemoryKnowledgeStatus,
             knowledgeSource: _memoryKnowledgeSource.Text);
 
+        InvalidateGeneratedDraft("NPC memory saved or changed");
         var embedded = await EmbedSavedMemoryAsync(campaignId, memoryId);
         await LoadMemoriesAsync(memoryId);
         _status.Text = embedded
@@ -605,13 +622,35 @@ public sealed partial class MainForm : Form
         _status.Text = "NPC memory forgotten; conversation history is unchanged.";
     }
 
-    private async Task GenerateAsync()
+    private async Task GenerateWithCancellationAsync()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _generationCancellation = cancellation;
+        _cancelGeneration.Enabled = true;
+        try
+        {
+            await GenerateAsync(cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            ResetSuggestions();
+            _status.Text = "Dialogue generation cancelled. Nothing saved.";
+        }
+        finally
+        {
+            _cancelGeneration.Enabled = false;
+            _generationCancellation = null;
+        }
+    }
+
+    private async Task GenerateAsync(CancellationToken cancellationToken)
     {
         if (CampaignId is not long campaignId || PlayerId is not long askingId)
             throw new InvalidOperationException("Choose an initiating character from the roster.");
         if (string.IsNullOrWhiteSpace(_playerLine.Text))
             throw new InvalidOperationException("Enter what the initiating character says.");
 
+        ResetSuggestions();
         long npcId;
         if (ReplyAll)
         {
@@ -620,7 +659,8 @@ public sealed partial class MainForm : Form
                     _campaignCharacters.Any(c => c.Id == id && c.Type == "npc"))
                 .ToArray();
             npcId = await _dialogueService.ChooseReplyingNpcAsync(
-                campaignId, askingId, candidates, _playerLine.Text);
+                campaignId, askingId, candidates, _playerLine.Text, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             _updatingCast = true;
             try
             {
@@ -629,7 +669,6 @@ public sealed partial class MainForm : Form
             }
             finally { _updatingCast = false; }
             UpdateRecipientOptions();
-            await LoadConversationAsync();
         }
         else if (ReplyCharacterId is long selectedId && SelectedResponderIsNpc)
             npcId = selectedId;
@@ -637,15 +676,28 @@ public sealed partial class MainForm : Form
             throw new InvalidOperationException(
                 "A player-character response is written manually. Select an NPC to generate replies.");
 
-        ResetSuggestions();
+        // Reload the exact pairing just before generation, rather than trust
+        // a session/history snapshot from an earlier UI refresh.
+        await LoadConversationAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var draftContext = CaptureDraftContext()
+            ?? throw new InvalidOperationException("The dialogue context is incomplete.");
+        if (draftContext.CampaignId != campaignId || draftContext.RespondingId != npcId ||
+            draftContext.InitiatingId != askingId)
+            throw new InvalidOperationException("The dialogue speakers changed. Generate again.");
+
         _status.Text = "Generating three reply candidates using local Ollama...";
         var choices = await _dialogueService.GenerateOptionsAsync(
-            campaignId, npcId, _playerLine.Text,
-            approvedHistory: _approvedTurns,
-            playerCharacterId: PlayerId,
-            currentMoment: CurrentWorldMoment,
-            allowPreparedLies: _allowPreparedLies.Checked);
-        _latestOptions = choices;
+            draftContext.CampaignId, draftContext.RespondingId, draftContext.InitiatingLine,
+            cancellationToken: cancellationToken,
+            approvedHistory: draftContext.History,
+            playerCharacterId: draftContext.InitiatingId,
+            currentMoment: draftContext.Moment,
+            allowPreparedLies: draftContext.AllowPreparedLies);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!draftContext.Matches(CaptureDraftContext()))
+            throw new InvalidOperationException("The dialogue context changed during generation. Generate again.");
+        _generatedDraftContext = draftContext;
         var fixedCount = choices.Options.Count(o => o.SpeakerWordingAdjusted);
         var speakerWarnings = choices.Options.Count(o => o.NeedsSpeakerReview);
         var disclosureWarnings = choices.Options.Count(o => o.NeedsDisclosureReview);
@@ -659,7 +711,7 @@ public sealed partial class MainForm : Form
                 ? $" {disclosureWarnings} candidate(s) have similar disclosures: edit or retry."
                 : "") +
             (groundingCorrections > 0
-                ? $" Removed unsupported contacts or restored the intermediary role in {groundingCorrections} draft(s)."
+                ? $" Retried or replaced possible grounding errors in {groundingCorrections} draft(s)."
                 : "");
         for (var i = 0; i < choices.Options.Count; i++)
         {
@@ -690,7 +742,7 @@ public sealed partial class MainForm : Form
                 ? $"Check {disclosureWarnings} near-duplicate dialogue draft(s). "
                 : "") +
             (groundingCorrections > 0
-                ? $"Grounding corrected in {groundingCorrections} draft(s). "
+                ? $"Grounding retry or fallback in {groundingCorrections} draft(s). "
                 : "") +
             "Nothing saved.";
     }
@@ -718,6 +770,12 @@ public sealed partial class MainForm : Form
 
     private void DraftMemoryFromDialogue()
     {
+        if (_busy) return;
+        if (!_manualChoice.Checked && !GeneratedDraftIsCurrent())
+        {
+            _status.Text = "Generate a current reply or choose a manually written response first.";
+            return;
+        }
         var player = _playerLine.Text.Trim();
         var reply = SelectedResponse();
         if (string.IsNullOrWhiteSpace(player) || string.IsNullOrWhiteSpace(reply))
@@ -751,8 +809,17 @@ public sealed partial class MainForm : Form
                 "Select two distinct characters from the conversation roster.");
         if (replyingId == initiatingId)
             throw new InvalidOperationException("The two speakers must be different.");
+        // Also detect approved transcript edits made since generation,
+        // including changes from another application instance.
+        await LoadConversationAsync();
+        var scene = CaptureDraftContext()
+            ?? throw new InvalidOperationException("The dialogue context is incomplete.");
+        if (!_manualChoice.Checked && !GeneratedDraftIsCurrent())
+            throw new InvalidOperationException(
+                "The generated reply is no longer current. Regenerate it, or explicitly write/review a manual response.");
+
         var reply = SelectedResponse();
-        if (string.IsNullOrWhiteSpace(_playerLine.Text) || string.IsNullOrWhiteSpace(reply))
+        if (string.IsNullOrWhiteSpace(scene.InitiatingLine) || string.IsNullOrWhiteSpace(reply))
             throw new InvalidOperationException("Enter player dialogue and choose or write a non-empty NPC response.");
 
         var withMemory = SelectedResponderIsNpc && _createMemoryOnApproval.Checked;
@@ -761,10 +828,13 @@ public sealed partial class MainForm : Form
 
         var recipients = _giveListenerMemories.Checked
             ? MemoryRecipientIds().Where(id =>
-                !_privateExchange.Checked || id == initiatingId).ToArray()
+                !scene.IsPrivate || id == initiatingId).ToArray()
             : Array.Empty<long>();
+        var memoryText = withMemory ? _newMemory.Text : null;
+        var importance = (short)_newMemoryImportance.Value;
+        var memorySecret = _newMemorySecret.Checked;
         var notice =
-            $"Approve dialogue on {CurrentWorldMoment}? " +
+            $"Approve dialogue on {scene.Moment}? " +
             (withMemory ? "Create the responding NPC's written memory. " :
                 "No responding-NPC memory selected. ") +
             (recipients.Length > 0
@@ -774,23 +844,18 @@ public sealed partial class MainForm : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
 
+        if (!scene.Matches(CaptureDraftContext()))
+            throw new InvalidOperationException("The dialogue scene changed; review it before approving.");
         var result = await _database.RecordApprovedSceneAsync(
-            campaignId, replyingId, initiatingId, _playerLine.Text, reply,
-            CurrentWorldMoment, withMemory ? _newMemory.Text : null,
-            (short)_newMemoryImportance.Value, _newMemorySecret.Checked,
-            _activeConversationId, recipients,
-            presentCharacters: _rosterIds, isPrivate: _privateExchange.Checked);
+            scene.CampaignId, scene.RespondingId, scene.InitiatingId, scene.InitiatingLine, reply,
+            scene.Moment, memoryText, importance, memorySecret,
+            scene.ConversationId, recipients,
+            presentCharacters: scene.PresentCharacters, isPrivate: scene.IsPrivate);
 
-        var embeddedCount = 0;
-        foreach (var memoryId in result.AllMemoryIds)
-            if (await EmbedSavedMemoryAsync(campaignId, memoryId))
-                embeddedCount++;
-
-        if (NpcId == replyingId)
-            await LoadMemoriesAsync(result.ReplyNpcMemoryId);
-        await LoadConversationAsync();
-        await LoadRosterHistoryAsync();
-        await RefreshSavedSearchesAsync();
+        // The transaction has already committed. Clear the approved input
+        // immediately, so an optional embed or refresh failure cannot leave
+        // the same dialogue ready to be accidentally approved a second time.
+        _activeConversationId = result.SessionId;
         _playerLine.Clear();
         _manualReply.Clear();
         _newMemory.Clear();
@@ -798,10 +863,32 @@ public sealed partial class MainForm : Form
         _privateExchange.Checked = false;
         _allowPreparedLies.Checked = false;
         ResetSuggestions();
-        _status.Text =
-            $"Interaction #{result.InteractionId} approved on {CurrentWorldMoment}; " +
-            $"{result.AllMemoryIds.Count} memories saved, {embeddedCount} embedded. " +
-            "Historical words are recorded, not asserted true.";
+        _status.Text = $"Interaction #{result.InteractionId} saved. Updating memories and history...";
+        var embeddedCount = 0;
+        try
+        {
+            foreach (var memoryId in result.AllMemoryIds)
+                if (await EmbedSavedMemoryAsync(campaignId, memoryId))
+                    embeddedCount++;
+
+            if (NpcId == replyingId)
+                await LoadMemoriesAsync(result.ReplyNpcMemoryId);
+            await LoadConversationAsync();
+            await LoadRosterHistoryAsync();
+            await RefreshSavedSearchesAsync();
+            _status.Text =
+                $"Interaction #{result.InteractionId} approved on {scene.Moment}; " +
+                $"{result.AllMemoryIds.Count} memories saved, {embeddedCount} embedded. " +
+                "Historical words are recorded, not asserted true.";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = $"Interaction #{result.InteractionId} saved; refresh incomplete.";
+            MessageBox.Show(this,
+                $"Interaction #{result.InteractionId} was saved. A later refresh failed. " +
+                $"Do not approve it again; refresh the campaign instead.\n\n{ex.Message}",
+                "Interaction saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task<bool> EmbedSavedMemoryAsync(long campaignId, long memoryId)
@@ -832,9 +919,38 @@ public sealed partial class MainForm : Form
         ResetSuggestions();
     }
 
+    private DialogueDraftContext? CaptureDraftContext()
+    {
+        if (CampaignId is not long campaignId || ReplyCharacterId is not long respondingId ||
+            PlayerId is not long initiatingId) return null;
+        return new DialogueDraftContext(campaignId, respondingId, initiatingId,
+            _activeConversationId, _playerLine.Text, CurrentWorldMoment,
+            _allowPreparedLies.Checked, _privateExchange.Checked,
+            _rosterIds, _approvedTurns);
+    }
+
+    private bool GeneratedDraftIsCurrent() =>
+        _generatedDraftContext?.Matches(CaptureDraftContext()) == true;
+
+    private void CheckDraftContext()
+    {
+        if (_generatedDraftContext is not null && !GeneratedDraftIsCurrent())
+            InvalidateGeneratedDraft("Dialogue scene or conversation history changed");
+    }
+
+    private void InvalidateGeneratedDraft(string reason)
+    {
+        if (_generatedDraftContext is null) return;
+        _generatedDraftContext = null;
+        // Preserve edited text for DM inspection/copying. It cannot be
+        // approved as an AI candidate after invalidation.
+        _relationshipStatus.Text = $"Drafts are stale: {reason}. Regenerate or use a reviewed manual reply.";
+        _status.Text = "Generated drafts are stale and cannot be approved as AI candidates.";
+    }
+
     private void ResetSuggestions()
     {
-        _latestOptions = null;
+        _generatedDraftContext = null;
         _relationshipStatus.Text =
             "Attitude: not evaluated. Select a player character and generate replies.";
         _sources.Items.Clear();
