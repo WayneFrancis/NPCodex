@@ -29,22 +29,30 @@ dotnet build NPCodex.slnx --configuration Release
 dotnet run --project src/NPCodex.RegressionTests --configuration Release --no-build
 ```
 
-Source/diff reviewed; the development environment does not have the .NET SDK, PostgreSQL or Ollama available. Use GitHub Actions for the Windows build and deterministic tests. See the feature branch/PR checks for the exact commit result. Live desktop and database acceptance is pending.
+Verified GitHub Actions Windows build and regression suite at commit `856a786f0af3c966ece6377df218e1baf29f5166`: **42 passed, 0 failed**. [CI run](https://github.com/WayneFrancis/NPCodex/actions/runs/50726630599). The development environment did not independently run .NET, PostgreSQL or Ollama.
 
-### Wayne's Phase 12A acceptance checklist
+### Wayne's Phase 12A acceptance results — 23 December 2026
 
-Use an existing campaign with a backup or a disposable test campaign. No migration required.
+**12/12 submitted checks passed.** Wayne tested the Phase 12A feature branch and reported:
 
-- [ ] Start the Desktop application; load an existing campaign, roster and conversation.
-- [ ] Generate three different, editable reply alternatives. Inspect the relationship status and retrieved memory list.
-- [ ] On a later fictional day generate a response, then rewind the day or change the time. The original draft remains visible but cannot be approved as an AI candidate and cannot generate an automatic memory draft. Regenerate and approve at the selected date.
-- [ ] Change private/whispered mode or add/remove a witness after generation. Stale AI approval is rejected; regeneration or an explicitly reviewed manual response works.
-- [ ] Save/edit a memory or correct an earlier exchange's time after generation. Previously generated candidates cannot be approved without regeneration.
-- [ ] Generate and cancel while Ollama is working. Input remains, candidates are cleared, no interaction is saved, and a subsequent generation succeeds.
-- [ ] Re-run the Mira/Rowan/Millard/Red referral scenario. The model should use the established scout arrangement without inventing Kael or unsupported regional expertise; a guarded response may withhold the name.
-- [ ] Try a different service (e.g. arranging ship repairs). Uncertain replies should not insert scouts or swamps solely because a fallback was used.
-- [ ] Approve a normal generated response and then a manually written PC or NPC reply. Verify statement history, witnesses and optional memories are still saved as before.
-- [ ] In a disposable campaign, when Ollama is unavailable after an approval, confirm embedding failure does not lose the committed interaction or leave identical input ready for a second approval.
+- [x] NPCodex starts and loads an existing campaign.
+- [x] Three editable dialogue alternatives are generated normally.
+- [x] Changing the campaign day after generation prevents approval of stale AI drafts.
+- [x] Changing the campaign time prevents approval of stale AI drafts.
+- [x] Adding or removing a witness, or changing whisper mode, invalidates affected drafts.
+- [x] Saving or correcting a memory invalidates existing generated drafts.
+- [x] Cancel generation works without saving an interaction.
+- [x] Generation works normally after cancellation.
+- [x] Mira correctly recalls Red as her preferred scout without inventing another contact.
+- [x] Unrelated service enquiries do not introduce references to scouts or swamps.
+- [x] Generated and manually written conversations can be approved normally.
+- [x] Conversation history, witness records and optional memories remain correctly saved.
+
+The additional post-commit Ollama outage/refresh-failure scenario described in the original detailed checklist was not separately reported as tested. Keep it as an outstanding integration/negative-path test, not a failed acceptance check.
+
+### Acceptance reporting format
+
+For future development stages, present the interactive acceptance checklist with Pass / Fail / Not tested options per item, a multiline **Observations / further comments** field at the end, and a **Submit test results** button that sends the results and comments as a chat message in one action (the G13Reborn workflow). Do not require Wayne to copy and paste the results.
 
 ### Boundaries and remaining work
 
@@ -57,4 +65,4 @@ Use an existing campaign with a backup or a disposable test campaign. No migrati
 
 ### Next stage
 
-Complete the Windows build/regression checks and Wayne's acceptance. Then Phase 12B: separate evidence retrieval/context assembly from prompt construction, improve diagnostics, and add deterministic database integration coverage. See [ROADMAP.md](ROADMAP.md).
+Phase 12A passed its submitted acceptance checks and CI. Next: Phase 12B: separate evidence retrieval/context assembly from prompt construction, improve diagnostics, and add deterministic database integration coverage. See [ROADMAP.md](ROADMAP.md).
