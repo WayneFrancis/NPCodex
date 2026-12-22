@@ -2,14 +2,24 @@
 
 ## Current phase
 
-**Phase 12A — Dialogue reliability and knowledge boundaries (21 December 2026)**
+**Phase 12B — Context assembly and evidence diagnostics (23 December 2026)**
+
+Phase 12A passed its 12 submitted acceptance checks. Phase 12B adds read-only diagnostics and deterministic integration coverage; manual acceptance is pending.
 
 - Stable baseline: `main` at `4f1592a851c7a4cb68f4bd8839d1b40aeeb888dd`.
 - Development branch: `feature/phase-12-dialogue-reliability`. Do not merge into main until Wayne approves the stage.
 - No new SQL migration. Existing databases through migration 0009 remain compatible.
 - No new external dependencies. PostgreSQL, pgvector, WinForms, .NET 10 and local Ollama are retained.
 
-### Implemented in this stage
+### Implemented in Phase 12B
+
+- `NpcDialogueContextLoader` reads profile, ranked memories, speaker identity, attitude and relationship data; `NpcDialogueContextSelector` chooses context without touching the database or model. `NpcDialoguePromptBuilder` constructs style prompts from that selection. Existing ranking and prompt rules are retained.
+- `IEmbeddingModel` supports deterministic fixtures without changing the default Ollama embedding model or 768-dimensional storage.
+- The Dialogue tab has a **View evidence** button. Evidence selection shows memory IDs/distances, contact matches and chronological/continuity decisions; Reply requests shows formatted system/user/assistant messages for each candidate and retry. Fallbacks show zero reply requests. Private and excluded content is not printed; database-level exclusions are described, not enumerated.
+- Evidence is transient, DM-only and marked stale after draft invalidation. Regeneration, cancellation, input reset or approval clears it. It is not an audit log or a guarantee of which tokens the model actually used. In auto-responder scenes it covers reply generation, not the preceding responder-selection request.
+- Added six deterministic regression checks and a disposable PostgreSQL/pgvector integration project covering migrations, retrieval/privacy, generated-vs-approved persistence, witness hearing, cross-campaign invalid-scene rejection and signed-day correction. No Ollama installation is required for automated checks.
+
+### Implemented in Phase 12A
 
 - `IChatModel` is the transport seam. The Ollama implementation remains the default.
 - `NpcReplyGenerator` isolates candidate generation, bounded variation/speaker/grounding repairs and final review checks from database retrieval.
@@ -61,8 +71,16 @@ For future development stages, present the interactive acceptance checklist with
 - The scene snapshot and UI invalidation are not a transactional database-wide knowledge revision; concurrent external edits to memories/profile information are not all detected. Full concurrency and knowledge history will be separate changes.
 - The audience is captured for approval consistency; the generator does not yet reason about every witness's trust or permission.
 - Existing manual memory text and manual dialogue remain DM-managed; imported data and past conversations are unchanged.
-- The current prompt/retrieval structure, lexical role rules and fixed embedding model remain. Do not introduce a new provider, schema, or autonomous action system in this stage.
+- The current retrieval ranking, lexical role rules and default embedding model remain. Do not introduce a new provider, schema, or autonomous action system in this stage.
 
 ### Next stage
 
-Phase 12A passed its submitted acceptance checks and CI. Next: Phase 12B: separate evidence retrieval/context assembly from prompt construction, improve diagnostics, and add deterministic database integration coverage. See [ROADMAP.md](ROADMAP.md).
+Phase 12B manual acceptance pending. Run the Windows build and deterministic regression harness above (expected 48 checks). The database integration harness requires a fresh disposable PostgreSQL 17 + pgvector database named `npcodex_integration`; set `NPCODEX_TEST_CONNECTION` explicitly and run from the repository root:
+
+```powershell
+dotnet run --project src/NPCodex.IntegrationTests --configuration Release
+```
+
+The harness refuses other database names or databases with existing tables. It applies the repository migrations and leaves its fixture data in the disposable database. Never use an existing campaign database. Automated checks are intended for the feature-branch pull request; live WinForms/Ollama acceptance remains a separate DM test.
+
+After Phase 12B acceptance, continue with Phase 13 cross-session recall (see [ROADMAP.md](ROADMAP.md)); no merge without approval.

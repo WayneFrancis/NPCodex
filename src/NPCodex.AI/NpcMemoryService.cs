@@ -11,9 +11,9 @@ public sealed record EmbeddingSyncResult(int Found, int Stored, int Skipped);
 public sealed class NpcMemoryService
 {
     private readonly NPCodexDatabase _database;
-    private readonly OllamaEmbeddingClient _ollama;
+    private readonly IEmbeddingModel _ollama;
 
-    public NpcMemoryService(NPCodexDatabase database, OllamaEmbeddingClient ollama)
+    public NpcMemoryService(NPCodexDatabase database, IEmbeddingModel ollama)
     {
         _database = database;
         _ollama = ollama;
@@ -23,7 +23,7 @@ public sealed class NpcMemoryService
         long campaignId, int limit = 50, CancellationToken cancellationToken = default)
     {
         var pending = await _database.GetMemoriesToEmbedAsync(
-            campaignId, OllamaEmbeddingClient.ModelName, limit, cancellationToken);
+            campaignId, _ollama.ModelName, limit, cancellationToken);
 
         var stored = 0;
         var skipped = 0;
@@ -32,7 +32,7 @@ public sealed class NpcMemoryService
             var vector = await _ollama.EmbedDocumentAsync(memory.Content, cancellationToken);
             if (await _database.SaveMemoryEmbeddingAsync(
                 campaignId, memory.Id, memory.Content,
-                OllamaEmbeddingClient.ModelName, vector, cancellationToken))
+                _ollama.ModelName, vector, cancellationToken))
                 stored++;
             else
                 skipped++; // Record changed or was embedded concurrently.
@@ -46,14 +46,14 @@ public sealed class NpcMemoryService
         long campaignId, long memoryId, CancellationToken cancellationToken = default)
     {
         var memory = await _database.GetMemoryToEmbedAsync(
-            campaignId, memoryId, OllamaEmbeddingClient.ModelName, cancellationToken);
+            campaignId, memoryId, _ollama.ModelName, cancellationToken);
         if (memory is null)
             return false;
 
         var vector = await _ollama.EmbedDocumentAsync(memory.Content, cancellationToken);
         return await _database.SaveMemoryEmbeddingAsync(
             campaignId, memory.Id, memory.Content,
-            OllamaEmbeddingClient.ModelName, vector, cancellationToken);
+            _ollama.ModelName, vector, cancellationToken);
     }
 
     /// <summary>
@@ -72,7 +72,7 @@ public sealed class NpcMemoryService
 
         var vector = await _ollama.EmbedQueryAsync(query, cancellationToken);
         return await _database.SearchNpcMemoriesAsync(
-            campaignId, npcId, OllamaEmbeddingClient.ModelName,
+            campaignId, npcId, _ollama.ModelName,
             vector, maxResults, cancellationToken,
             includeSecretMemories: includeSecretMemories,
             currentWorldDay: currentWorldDay,

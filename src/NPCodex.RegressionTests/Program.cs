@@ -469,6 +469,108 @@ Check("Cancellation from an optional retry is not swallowed", () =>
     Assert(model.Calls == 2, "Cancellation must terminate the retry pipeline.");
 });
 
+
+NpcDialogueContextInput ContextFixture(string line, IReadOnlyList<MemoryMatch>? memories = null,
+    IReadOnlyList<ConversationTurn>? history = null, bool permitLies = false) =>
+    new(1, new NpcChatProfile(1, "Mira", "Broker", "Town", null), line, history, 2,
+        new WorldMoment(3, new TimeOnly(10, 0)), permitLies, memories ?? [],
+        new NpcPersonality("Practical", "Direct", "", "", "PRIVATE-PROFILE-CANARY"),
+        names, "Rowan", new NpcAttitude(2, "Rowan", 90, "PRIVATE-ATTITUDE-CANARY", true),
+        [red, millard, irrelevant, secret]);
+
+Check("Context selection and prompt exclude private and off-topic text", () =>
+{
+    var selected = NpcDialogueContextSelector.Select(ContextFixture(question,
+        [new MemoryMatch(101, "Public scout evidence", 3, false, 0.1),
+         new MemoryMatch(102, "PRIVATE-MEMORY-CANARY", 3, true, 0.01),
+         new MemoryMatch(103, "FUTURE-MEMORY-CANARY", 3, false, 0.02) { WorldDay = 4 },
+         new MemoryMatch(104, "COVER-STORY-CANARY", 3, false, 0.03)
+             { KnowledgeStatus = MemoryKnowledgeStatus.CoverStory }]));
+    var prompt = NpcDialoguePromptBuilder.Build(selected, 0, []);
+    Assert(selected.Memories.Count == 1 && selected.Relationships.Any(r => r.TargetId == 3),
+        "The public memory and Red's role history must survive selection.");
+    Assert(prompt.Contains("Public scout evidence") && prompt.Contains("Red is her first pick"),
+        "The selected public reference must be in the prompt.");
+    foreach (var forbidden in new[] { "PRIVATE-PROFILE-CANARY", "PRIVATE-ATTITUDE-CANARY",
+        "PRIVATE-MEMORY-CANARY", "FUTURE-MEMORY-CANARY", "COVER-STORY-CANARY",
+        "honeycakes", "A secret scout knows the swamps" })
+        Assert(!prompt.Contains(forbidden) && !selected.SelectionReport.Contains(forbidden),
+            "Non-selected content must not leak: " + forbidden);
+    Assert(selected.SelectionReport.Contains("history/role match") &&
+        selected.SelectionReport.Contains("excluded by privacy/time/cover-story"),
+        "Report must distinguish role and boundary decisions.");
+});
+Check("Context selector reports time, topic and memory budget exclusions", () =>
+{
+    var memories = Enumerable.Range(1, 6)
+        .Select(i => new MemoryMatch(i, "Harbour Master smuggling map evidence", 3, false, i * .01))
+        .Append(new MemoryMatch(7, "Completely unrelated wine", 3, false, .09)).ToArray();
+    var history = new[] {
+        new ConversationTurn(1, 1, "Hello", "FUTURE-REPLY-CANARY", DateTime.UnixEpoch)
+            { WorldDay = 3, WorldTime = new TimeOnly(11, 0) },
+        new ConversationTurn(2, 2, "Hello", "Earlier words.", DateTime.UnixEpoch)
+            { WorldDay = 3, WorldTime = new TimeOnly(9, 0) }
+    };
+    var selected = NpcDialogueContextSelector.Select(ContextFixture(
+        "Does the Harbour Master have a smuggling map?", memories, history));
+    Assert(selected.Memories.Count == 5 && selected.Continuity.Turns.Count == 1,
+        "Memory cap and fictional chronology apply before prompt construction.");
+    Assert(selected.SelectionReport.Contains("#6 | Excluded — beyond five-memory limit") &&
+        selected.SelectionReport.Contains("#7 | Excluded — named-subject/topic mismatch") &&
+        selected.SelectionReport.Contains("Excluded — future campaign moment"),
+        "Actual selection reasons are visible.");
+    Assert(!NpcDialoguePromptBuilder.Build(selected, 0, []).Contains("FUTURE-REPLY-CANARY"),
+        "Future reply must not enter reference prompt.");
+});
+Check("Named subject without evidence selects non-model fallback", () =>
+{
+    var selected = NpcDialogueContextSelector.Select(ContextFixture(
+        "Does the Harbour Master have a secret smuggling map?",
+        [new MemoryMatch(9, "The baker sells cakes.", 2, false, .01)]) with { Relationships = [] });
+    Assert(selected.UseFallback && selected.SelectionReport.Contains("NO reply-generation chat request"),
+        "Fallback status must be explicit.");
+});
+Check("Prepared lies are eligible only by explicit permission", () =>
+{
+    var cover = new MemoryMatch(50, "Prepared claim", 3, false, .1)
+        { KnowledgeStatus = MemoryKnowledgeStatus.CoverStory };
+    var denied = NpcDialogueContextSelector.Select(ContextFixture("What happened?", [cover]));
+    var allowed = NpcDialogueContextSelector.Select(ContextFixture("What happened?", [cover], permitLies: true));
+    Assert(denied.Memories.Count == 0 && allowed.Memories.Count == 1,
+        "Prepared lies must be explicitly enabled.");
+    Assert(NpcDialoguePromptBuilder.Build(allowed, 0, []).Contains("Prepared claim"),
+        "Allowed cover story should be supplied to the model.");
+});
+Check("Shared model formatting retains selected turns and caps long messages", () =>
+{
+    var turn = new ConversationTurn(1, 1, new string('x', 700), new string('y', 700),
+        DateTime.UnixEpoch) { WorldDay = -1, WorldTime = new TimeOnly(9, 30) };
+    var messages = DialogueModelMessages.Build("system", "question", [turn]);
+    Assert(messages.Count == 4 && messages[0].Role == "system" &&
+        messages[1].Content.StartsWith("[Prior exchange on campaign Day -1 at 09:30]") &&
+        messages[1].Content.EndsWith(new string('x', 650) + "…") &&
+        messages[2].Content == new string('y', 650) + "…" &&
+        messages[3].Content == "question", "Inspector and Ollama must share history formatting.");
+});
+Check("Model recorder captures successful and failed optional requests", () =>
+{
+    var model = new ScriptedChatModel("First", new InvalidOperationException("offline"));
+    var recorder = new RecordingChatModel(model) { Candidate = "Natural" };
+    Assert(recorder.GenerateAsync("initial system", "question").GetAwaiter().GetResult() == "First",
+        "Recorder must preserve model response.");
+    try
+    {
+        recorder.GenerateAsync("retry instructions", "question").GetAwaiter().GetResult();
+        throw new Exception("Expected failure.");
+    }
+    catch (InvalidOperationException) { }
+    Assert(recorder.Requests.Count == 2 && recorder.Requests[0].Outcome == "Completed" &&
+        recorder.Requests[1].Outcome == "Failed or cancelled" &&
+        recorder.Requests[1].Messages[0].Content == "retry instructions" &&
+        recorder.Requests.All(r => r.Candidate == "Natural"),
+        "Every model request must have its own outcome and message snapshot.");
+});
+
 Console.WriteLine($"{passed} passed; {failed} failed.");
 if(failed>0) Environment.ExitCode=1;
 

@@ -158,6 +158,7 @@ public sealed partial class MainForm : Form
         var generateRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
         generateRow.Controls.Add(_generate);
         generateRow.Controls.Add(_cancelGeneration);
+        generateRow.Controls.Add(_viewEvidence);
         generateRow.Controls.Add(_allowPreparedLies);
         actions.Controls.Add(generateRow, 0, 0);
         actions.Controls.Add(_relationshipStatus, 0, 1);
@@ -300,6 +301,7 @@ public sealed partial class MainForm : Form
         };
         _draftMemoryButton.Click += (_, _) => DraftMemoryFromDialogue();
         _newConversation.Click += async (_, _) => await RunBusyAsync(EndConversationAsync);
+        _viewEvidence.Click += (_, _) => ShowDialogueEvidence();
         _generate.Click += async (_, _) => await RunBusyAsync(GenerateWithCancellationAsync);
         _cancelGeneration.Click += (_, _) =>
         {
@@ -698,6 +700,8 @@ public sealed partial class MainForm : Form
         if (!draftContext.Matches(CaptureDraftContext()))
             throw new InvalidOperationException("The dialogue context changed during generation. Generate again.");
         _generatedDraftContext = draftContext;
+        _dialogueEvidence = choices.Evidence;
+        _viewEvidence.Enabled = _dialogueEvidence is not null;
         var fixedCount = choices.Options.Count(o => o.SpeakerWordingAdjusted);
         var speakerWarnings = choices.Options.Count(o => o.NeedsSpeakerReview);
         var disclosureWarnings = choices.Options.Count(o => o.NeedsDisclosureReview);
@@ -951,6 +955,8 @@ public sealed partial class MainForm : Form
     private void ResetSuggestions()
     {
         _generatedDraftContext = null;
+        _dialogueEvidence = null;
+        _viewEvidence.Enabled = false;
         _relationshipStatus.Text =
             "Attitude: not evaluated. Select a player character and generate replies.";
         _sources.Items.Clear();
@@ -967,6 +973,7 @@ public sealed partial class MainForm : Form
     {
         if (_busy) return;
         _busy = true;
+        _viewEvidence.Enabled = false;
         _generate.Enabled = _approve.Enabled = _saveMemory.Enabled =
             _deleteMemory.Enabled = _campaigns.Enabled = _npcs.Enabled =
             _saveProfile.Enabled = _saveAttitude.Enabled =
@@ -1008,6 +1015,7 @@ public sealed partial class MainForm : Form
         {
             UseWaitCursor = false;
             _busy = false;
+            _viewEvidence.Enabled = _dialogueEvidence is not null;
             _generate.Enabled = SelectedResponderIsNpc || ReplyAll;
             _approve.Enabled = ReplyCharacterId is not null &&
                 PlayerId is not null && ReplyCharacterId != PlayerId;
