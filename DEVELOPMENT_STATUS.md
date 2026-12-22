@@ -75,12 +75,12 @@ For future development stages, present the interactive acceptance checklist with
 
 ### Next stage
 
-Phase 12B manual acceptance pending. Run the Windows build and deterministic regression harness above (expected 48 checks). The database integration harness requires a fresh disposable PostgreSQL 17 + pgvector database named `npcodex_integration`; set `NPCODEX_TEST_CONNECTION` explicitly and run from the repository root:
+Phase 12B automated validation: [GitHub Actions run 51082606631](https://github.com/WayneFrancis/NPCodex/actions/runs/51082606631) at commit `9c3587c2101ea98c9d72ecc0a0d6292bf62b9027` completed successfully. Windows Release build: **0 warnings, 0 errors**. Deterministic regressions: **48 passed, 0 failed**. PostgreSQL 17 + pgvector integration: **14 checks passed**, including all nine migrations. The real WinForms/Ollama manual acceptance remains pending. Run the Windows build and deterministic regression harness above. The database integration harness requires a fresh disposable PostgreSQL 17 + pgvector database named `npcodex_integration`; set `NPCODEX_TEST_CONNECTION` explicitly and run from the repository root:
 
 ```powershell
 dotnet run --project src/NPCodex.IntegrationTests --configuration Release
 ```
 
-The harness refuses other database names or databases with existing tables. It applies the repository migrations and leaves its fixture data in the disposable database. Never use an existing campaign database. Automated checks are intended for the feature-branch pull request; live WinForms/Ollama acceptance remains a separate DM test.
+The harness refuses other database names or databases with existing tables. It applies the repository migrations and leaves its fixture data in the disposable database. Never use an existing campaign database. Automated checks run on the feature-branch pull request; live WinForms/Ollama acceptance remains a separate DM test.
 
 After Phase 12B acceptance, continue with Phase 13 cross-session recall (see [ROADMAP.md](ROADMAP.md)); no merge without approval.
