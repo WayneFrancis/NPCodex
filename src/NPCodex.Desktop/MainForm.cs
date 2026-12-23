@@ -90,6 +90,7 @@ public sealed partial class MainForm : Form
         BuildLayout();
         WireEvents();
         AttachDictationToTextBoxes(this);
+        WindowPlacement.Attach(this, "MainWorkspace");
 
         Shown += async (_, _) => await RunBusyAsync(LoadCampaignsAsync);
         FormClosed += (_, _) =>
@@ -826,27 +827,36 @@ public sealed partial class MainForm : Form
         if (string.IsNullOrWhiteSpace(scene.InitiatingLine) || string.IsNullOrWhiteSpace(reply))
             throw new InvalidOperationException("Enter player dialogue and choose or write a non-empty NPC response.");
 
-        var withMemory = SelectedResponderIsNpc && _createMemoryOnApproval.Checked;
-        if (withMemory && string.IsNullOrWhiteSpace(_newMemory.Text))
-            throw new InvalidOperationException("Write the memory or uncheck the memory option.");
+        var memory = ApprovalMemorySelection.Resolve(
+            SelectedResponderIsNpc, _createMemoryOnApproval.Checked, _newMemory.Text);
 
         var recipients = _giveListenerMemories.Checked
             ? MemoryRecipientIds().Where(id =>
                 !scene.IsPrivate || id == initiatingId).ToArray()
             : Array.Empty<long>();
-        var memoryText = withMemory ? _newMemory.Text : null;
+        var memoryText = memory.Content;
         var importance = (short)_newMemoryImportance.Value;
         var memorySecret = _newMemorySecret.Checked;
         var notice =
             $"Approve dialogue on {scene.Moment}? " +
-            (withMemory ? "Create the responding NPC's written memory. " :
-                "No responding-NPC memory selected. ") +
+            (memory.RequestedButEmpty
+                ? "The responding-NPC memory option is checked, but its text is empty. " +
+                  "Approve WITHOUT creating that memory? "
+                : memory.CreatesMemory ? "Create the responding NPC's written memory. "
+                : "No responding-NPC memory selected. ") +
             (recipients.Length > 0
                 ? $"Also create {recipients.Length} attributed hearing memory/memories."
                 : "No other character memories will be created.");
-        if (MessageBox.Show(notice, "Approve NPC dialogue",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        if (MessageBox.Show(this, notice, "Approve NPC dialogue",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                memory.RequestedButEmpty ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1)
+                != DialogResult.Yes)
+        {
+            _status.Text = memory.RequestedButEmpty
+                ? "Nothing saved. Write the optional memory, or approve without it."
+                : "Approval cancelled. Nothing saved.";
             return;
+        }
 
         if (!scene.Matches(CaptureDraftContext()))
             throw new InvalidOperationException("The dialogue scene changed; review it before approving.");
@@ -974,6 +984,8 @@ public sealed partial class MainForm : Form
         if (_busy) return;
         _busy = true;
         _viewEvidence.Enabled = false;
+        _createMemoryOnApproval.Enabled = _draftMemoryButton.Enabled =
+            _newMemoryImportance.Enabled = _newMemorySecret.Enabled = false;
         _generate.Enabled = _approve.Enabled = _saveMemory.Enabled =
             _deleteMemory.Enabled = _campaigns.Enabled = _npcs.Enabled =
             _saveProfile.Enabled = _saveAttitude.Enabled =
@@ -1053,7 +1065,8 @@ public sealed partial class MainForm : Form
             _memoryEmbedButton.Enabled = true;
             _forgetMemoryButton.Enabled = SelectedMemorySearchHit() is not null;
             _suggestNpcOpening.Enabled = CampaignId is not null;
-            _createMemoryOnApproval.Enabled = SelectedResponderIsNpc;
+            _createMemoryOnApproval.Enabled = _draftMemoryButton.Enabled = SelectedResponderIsNpc;
+            _newMemoryImportance.Enabled = _newMemorySecret.Enabled = true;
         }
     }
 

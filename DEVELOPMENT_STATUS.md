@@ -4,7 +4,7 @@
 
 **Phase 12B — Context assembly and evidence diagnostics (23 December 2026)**
 
-Phase 12A passed its 12 submitted acceptance checks. Phase 12B adds read-only diagnostics and deterministic integration coverage; manual acceptance is pending.
+Phase 12A passed its 12 submitted acceptance checks. Phase 12B has 13 of 14 initial manual checks passed; approval requires a targeted retest after the follow-up fix. Window placement persistence is included in the follow-up.
 
 - Stable baseline: `main` at `4f1592a851c7a4cb68f4bd8839d1b40aeeb888dd`.
 - Development branch: `feature/phase-12-dialogue-reliability`. Do not merge into main until Wayne approves the stage.
@@ -18,6 +18,20 @@ Phase 12A passed its 12 submitted acceptance checks. Phase 12B adds read-only di
 - The Dialogue tab has a **View evidence** button. Evidence selection shows memory IDs/distances, contact matches and chronological/continuity decisions; Reply requests shows formatted system/user/assistant messages for each candidate and retry. Fallbacks show zero reply requests. Private and excluded content is not printed; database-level exclusions are described, not enumerated.
 - Evidence is transient, DM-only and marked stale after draft invalidation. Regeneration, cancellation, input reset or approval clears it. It is not an audit log or a guarantee of which tokens the model actually used. In auto-responder scenes it covers reply generation, not the preceding responder-selection request.
 - Added six deterministic regression checks and a disposable PostgreSQL/pgvector integration project covering migrations, retrieval/privacy, generated-vs-approved persistence, witness hearing, cross-campaign invalid-scene rejection and signed-day correction. No Ollama installation is required for automated checks.
+
+### Wayne's initial Phase 12B acceptance — 23 December 2026
+
+**13/14 passed.** Startup, generation, evidence opening/context, memory diagnostics, Red's relevant contact history, unrelated-query scope, private and future evidence exclusion, model-request display, zero-request fallback, stale-draft handling, cancellation/regeneration, and copying diagnostics all passed.
+
+The approval/persistence check failed with “Write the memory or uncheck the memory option.” Approval's previous empty-memory validation stopped the operation before the scene transaction. This does not establish that the persistence itself failed; the combined check must be retested end to end.
+
+Wayne also requested that windows remember their size and position.
+
+### Phase 12B follow-up
+
+- When the responding-NPC memory is checked but blank/whitespace, the existing approval dialog now explicitly offers approval **without that memory**, defaulting to No. No returns to editing without saving; Yes continues only after explicit consent. Authored NPC memories and witness selections retain their existing semantics. Nothing is generated or silently saved as a memory.
+- Main workspace, dialogue evidence, full statement, correct exchange moment, create NPC/PC, add location and move character windows now remember placement using independent JSON preferences under `%LOCALAPPDATA%\NPCodex\WindowLayout`. Sizable windows retain normal dimensions and maximized state (where allowed); fixed-size dialogs retain position. Minimized windows do not reopen minimized. Available working areas are checked to recover inaccessible bounds while retaining usable monitor spans, including negative desktop coordinates. Unavailable/corrupt settings fall back to defaults; preferences never modify campaign data. Standard Windows message boxes are unchanged.
+- Added nine regression checks covering memory selection and placement geometry/settings, plus one integration check for saving a witness memory when no responding-NPC memory is written. Await automated validation and targeted manual retest.
 
 ### Implemented in Phase 12A
 
@@ -75,7 +89,7 @@ For future development stages, present the interactive acceptance checklist with
 
 ### Next stage
 
-Phase 12B automated validation: [GitHub Actions run 51082606631](https://github.com/WayneFrancis/NPCodex/actions/runs/51082606631) at commit `9c3587c2101ea98c9d72ecc0a0d6292bf62b9027` completed successfully. Windows Release build: **0 warnings, 0 errors**. Deterministic regressions: **48 passed, 0 failed**. PostgreSQL 17 + pgvector integration: **14 checks passed**, including all nine migrations. The real WinForms/Ollama manual acceptance remains pending. Run the Windows build and deterministic regression harness above. The database integration harness requires a fresh disposable PostgreSQL 17 + pgvector database named `npcodex_integration`; set `NPCODEX_TEST_CONNECTION` explicitly and run from the repository root:
+Phase 12B automated validation: [GitHub Actions run 51082606631](https://github.com/WayneFrancis/NPCodex/actions/runs/51082606631) at commit `9c3587c2101ea98c9d72ecc0a0d6292bf62b9027` completed successfully. Windows Release build: **0 warnings, 0 errors**. Deterministic regressions: **48 passed, 0 failed**. PostgreSQL 17 + pgvector integration: **14 checks passed**, including all nine migrations. The initial real WinForms/Ollama acceptance is 13/14; the follow-up retest remains pending. Run the Windows build and deterministic regression harness above. The database integration harness requires a fresh disposable PostgreSQL 17 + pgvector database named `npcodex_integration`; set `NPCODEX_TEST_CONNECTION` explicitly and run from the repository root:
 
 ```powershell
 dotnet run --project src/NPCodex.IntegrationTests --configuration Release
@@ -83,4 +97,4 @@ dotnet run --project src/NPCodex.IntegrationTests --configuration Release
 
 The harness refuses other database names or databases with existing tables. It applies the repository migrations and leaves its fixture data in the disposable database. Never use an existing campaign database. Automated checks run on the feature-branch pull request; live WinForms/Ollama acceptance remains a separate DM test.
 
-After Phase 12B acceptance, continue with Phase 13 cross-session recall (see [ROADMAP.md](ROADMAP.md)); no merge without approval.
+After approval and placement follow-up acceptance, continue with Phase 13 cross-session recall (see [ROADMAP.md](ROADMAP.md)); no merge without approval.

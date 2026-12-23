@@ -102,6 +102,7 @@ public sealed partial class MainForm
             editor.CancelButton = cancel;
             layout.Controls.Add(actions, 0, 3);
 
+            WindowPlacement.Attach(editor, "CorrectExchangeMoment", this);
             if (editor.ShowDialog(this) != DialogResult.OK) return;
             var proposed = new WorldMoment(
                 (int)day.Value, TimeOnly.FromDateTime(time.Value));

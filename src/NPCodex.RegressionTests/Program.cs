@@ -1,3 +1,5 @@
+using NPCodex.Desktop;
+using System.Drawing;
 using NPCodex.AI;
 using NPCodex.Data;
 using System.Data;
@@ -569,6 +571,108 @@ Check("Model recorder captures successful and failed optional requests", () =>
         recorder.Requests[1].Messages[0].Content == "retry instructions" &&
         recorder.Requests.All(r => r.Candidate == "Natural"),
         "Every model request must have its own outcome and message snapshot.");
+});
+
+
+Check("Approval without an optional NPC memory needs no missing-memory override", () =>
+{
+    var uncheckedBox = ApprovalMemorySelection.Resolve(true, false, "Do not accidentally save this");
+    var pcResponse = ApprovalMemorySelection.Resolve(false, true, "Do not save a PC's NPC memory");
+    Assert(!uncheckedBox.CreatesMemory && !uncheckedBox.RequestedButEmpty &&
+        !pcResponse.CreatesMemory && !pcResponse.RequestedButEmpty,
+        "Only an explicitly requested NPC memory can be saved.");
+});
+Check("A requested blank NPC memory requires explicit skip confirmation", () =>
+{
+    foreach (var value in new string?[] { null, "", " \t\r\n" })
+    {
+        var selection = ApprovalMemorySelection.Resolve(true, true, value);
+        Assert(selection.RequestedButEmpty && !selection.CreatesMemory && selection.Content is null,
+            "Prompt for confirmation rather than throwing, inventing or saving a blank memory.");
+    }
+});
+Check("Approval preserves a written optional NPC memory", () =>
+{
+    var selection = ApprovalMemorySelection.Resolve(true, true, "  I agreed to help.  ");
+    Assert(selection.CreatesMemory && !selection.RequestedButEmpty &&
+        selection.Content == "I agreed to help.", "Nonblank authored memory is retained.");
+});
+Check("Window placement preserves negative-coordinate monitor positions", () =>
+{
+    var left = new Rectangle(-2560, 0, 2560, 1400);
+    var primary = new Rectangle(0, 0, 2560, 1400);
+    var normal = new Rectangle(-2300, 125, 1500, 950);
+    Assert(WindowPlacementGeometry.Fit(normal, new Size(600, 450), [left, primary], primary) == normal,
+        "Normal placement on a secondary display must not recenter to primary.");
+});
+Check("Window placement preserves an intentional span across adjacent monitors", () =>
+{
+    var left = new Rectangle(-2560, 0, 2560, 1400);
+    var middle = new Rectangle(0, 0, 2560, 1400);
+    var right = new Rectangle(2560, 0, 2560, 1400);
+    var span = new Rectangle(-2300, 100, 7000, 1200);
+    Assert(WindowPlacementGeometry.Fit(span, new Size(1080, 740), [left, middle, right], middle) == span,
+        "Do not shrink multi-monitor windows to one screen.");
+});
+Check("Window placement recovers from a disconnected monitor", () =>
+{
+    var primary = new Rectangle(0, 0, 1920, 1040);
+    var previous = new Rectangle(-4800, -200, 1450, 960);
+    var fitted = WindowPlacementGeometry.Fit(previous, new Size(1080, 740), [primary], primary);
+    Assert(primary.Contains(fitted) && fitted.Size == previous.Size,
+        "A missing monitor must not strand the window or unnecessarily shrink it.");
+});
+Check("Window placement adjusts oversized or inaccessible bounds to fit the remaining display", () =>
+{
+    var primary = new Rectangle(0, 0, 1920, 1040);
+    var oversized = WindowPlacementGeometry.Fit(new Rectangle(-700, -70, 3000, 1700),
+        new Size(1080, 740), [primary], primary);
+    Assert(oversized == primary, "Recover the window and its inaccessible title bar.");
+    var small = new Rectangle(0, 0, 800, 600);
+    var fitted = WindowPlacementGeometry.Fit(new Rectangle(-3000, 0, 600, 450),
+        new Size(1080, 740), [small], small);
+    Assert(fitted.Location == small.Location && fitted.Width >= 1080 && fitted.Height >= 740,
+        "When minimum size exceeds the display, keep the title bar reachable and honor minimum size.");
+});
+Check("Window placement settings round-trip independent windows and maximized restore bounds", () =>
+{
+    var directory = Path.Combine(Path.GetTempPath(), "npcodex-layout-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new WindowPlacementStore(directory);
+        var main = WindowPlacementSettings.From(new Rectangle(-2400, 85, 1450, 960), true);
+        var inspector = WindowPlacementSettings.From(new Rectangle(2800, 145, 950, 700), false);
+        store.Save("MainWorkspace", main);
+        store.Save("DialogueEvidence", inspector);
+        var reopened = new WindowPlacementStore(directory);
+        Assert(reopened.Load("MainWorkspace") == main &&
+            reopened.Load("DialogueEvidence") == inspector, "Each window retains its own saved placement.");
+        var changed = inspector with { Width = 1100 };
+        reopened.Save("DialogueEvidence", changed);
+        Assert(store.Load("MainWorkspace") == main && store.Load("DialogueEvidence") == changed,
+            "Resizing one window updates its settings without overwriting another.");
+    }
+    finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+});
+Check("Invalid or inaccessible window placement settings fall back to defaults", () =>
+{
+    var directory = Path.Combine(Path.GetTempPath(), "npcodex-layout-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new WindowPlacementStore(directory);
+        Assert(store.Load("Missing") is null, "No settings must use the original default placement.");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "Bad.json"), "{broken");
+        File.WriteAllText(Path.Combine(directory, "Invalid.json"),
+            """{"X":0,"Y":0,"Width":-1,"Height":200,"Maximized":true}""");
+        Assert(store.Load("Bad") is null && store.Load("Invalid") is null,
+            "Bad settings must not prevent launch.");
+        var blocked = Path.Combine(directory, "NotADirectory");
+        File.WriteAllText(blocked, "file in place of directory");
+        new WindowPlacementStore(blocked).Save("MainWorkspace",
+            WindowPlacementSettings.From(new Rectangle(10, 10, 500, 400), false));
+    }
+    finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
 });
 
 Console.WriteLine($"{passed} passed; {failed} failed.");

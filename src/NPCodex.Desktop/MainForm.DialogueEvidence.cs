@@ -118,6 +118,7 @@ public sealed partial class MainForm
         root.Controls.Add(buttons, 0, 2);
         form.AcceptButton = close;
         form.CancelButton = close;
+        WindowPlacement.Attach(form, "DialogueEvidence", this);
         form.ShowDialog(this);
     }
 }

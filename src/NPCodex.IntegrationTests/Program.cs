@@ -135,6 +135,14 @@ Assert(turns.Count == 2 && turns[0].WorldDay == -2 && turns[0].NpcReply == "Yes.
     turns[1].WorldDay == 1, "Approved history preserves dialogue and corrects only the chosen exchange.");
 Assert(await CountAsync("SELECT count(*) FROM conversation_time_edits WHERE campaign_id = $1", campaign) == 1,
     "Moment correction creates an audit record.");
+// The DM explicitly approved a dialogue without a written responding-NPC memory.
+var witnessOnly = await db.RecordApprovedSceneAsync(campaign, npc, listener,
+    "Is the gate open?", "Yes.", now, null, 3, false, publicScene.SessionId, [witness],
+    presentCharacters: [witness]);
+Assert(witnessOnly.ReplyNpcMemoryId is null && witnessOnly.AllMemoryIds.Count == 1 &&
+    (await db.GetNpcMemoriesAsync(campaign, witness))
+        .Any(m => witnessOnly.AllMemoryIds.Contains(m.Id)),
+    "Approval without a written NPC memory still preserves the selected witness memory.");
 Console.WriteLine("Database integration checks completed.");
 
 sealed class FixtureEmbeddingModel : IEmbeddingModel

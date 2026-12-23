@@ -537,6 +537,7 @@ public sealed partial class MainForm
         form.AcceptButton = ok;
         form.ActiveControl = name;
         AttachDictationToTextBoxes(form);
+        WindowPlacement.Attach(form, "AddLocation", this);
         if (form.ShowDialog(this) != DialogResult.OK) return;
         if (string.IsNullOrWhiteSpace(name.Text))
             throw new InvalidOperationException("Enter a location name.");
@@ -585,6 +586,7 @@ public sealed partial class MainForm
         };
         dialog.Controls.AddRange([destination, ok]);
         dialog.AcceptButton = ok;
+        WindowPlacement.Attach(dialog, "MoveCharacter", this);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         await _database.MoveCharacterAsync(
             campaignId, characterId,
@@ -729,7 +731,7 @@ public sealed partial class MainForm
         }
         _memoryRecipients.Enabled = !_privateExchange.Checked;
         _giveListenerMemories.Checked = true;
-        _createMemoryOnApproval.Enabled = SelectedResponderIsNpc;
+        _createMemoryOnApproval.Enabled = _draftMemoryButton.Enabled = SelectedResponderIsNpc;
         if (!SelectedResponderIsNpc) _createMemoryOnApproval.Checked = false;
         _generate.Enabled = SelectedResponderIsNpc || ReplyAll;
         if (ReplyAll)
