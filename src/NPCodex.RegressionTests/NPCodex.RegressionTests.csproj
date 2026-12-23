@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../NPCodex.AI/NPCodex.AI.csproj" />
+    <Compile Include="../NPCodex.Desktop/ApprovalMemorySelection.cs" Link="ApprovalMemorySelection.cs" />
+    <Compile Include="../NPCodex.Desktop/WindowPlacementSettings.cs" Link="WindowPlacementSettings.cs" />
     <ProjectReference Include="../NPCodex.Data/NPCodex.Data.csproj" />
   </ItemGroup>
 </Project>

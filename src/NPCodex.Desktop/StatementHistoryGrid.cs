@@ -309,6 +309,7 @@ internal sealed class StatementHistoryGrid : UserControl
         window.Controls.Add(view);
         window.Controls.Add(bottom);
         window.AcceptButton = close;
+        WindowPlacement.Attach(window, "FullApprovedStatement", this);
         window.ShowDialog(this);
     }
 

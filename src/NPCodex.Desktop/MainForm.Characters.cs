@@ -89,6 +89,7 @@ public sealed partial class MainForm
         dialog.ActiveControl = name;
         AttachDictationToTextBoxes(dialog);
 
+        WindowPlacement.Attach(dialog, type == "npc" ? "CreateNpc" : "CreatePc", this);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         if (string.IsNullOrWhiteSpace(name.Text))
             throw new InvalidOperationException("A character name is required.");

@@ -17,3 +17,29 @@ jobs:
         run: dotnet build NPCodex.slnx --configuration Release
       - name: Run dialogue regression tests
         run: dotnet run --project src/NPCodex.RegressionTests --configuration Release --no-build
+
+  database-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: npcodex_integration
+          POSTGRES_USER: npcodex_test
+          POSTGRES_PASSWORD: disposable_test_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U npcodex_test -d npcodex_integration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      NPCODEX_TEST_CONNECTION: Host=localhost;Port=5432;Database=npcodex_integration;Username=npcodex_test;Password=disposable_test_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run PostgreSQL and pgvector integration checks
+        run: dotnet run --project src/NPCodex.IntegrationTests --configuration Release

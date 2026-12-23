@@ -8,10 +8,11 @@ namespace NPCodex.AI;
 /// Local Ollama text embeddings. Does not use the chat model; no cloud API
 /// or third-party credentials are needed. Embedding model returns 768 floats.
 /// </summary>
-public sealed class OllamaEmbeddingClient : IDisposable
+public sealed class OllamaEmbeddingClient : IEmbeddingModel, IDisposable
 {
     public const string ModelName = "nomic-embed-text";
     public const int Dimensions = 768;
+    string IEmbeddingModel.ModelName => ModelName;
 
     private readonly HttpClient _client;
 

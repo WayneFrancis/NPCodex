@@ -2,6 +2,8 @@
 
 NPCodex is a local-first RPG Dungeon Master assistant for managing campaign worlds, NPCs, relationships, interactions and persistent AI memory.
 
+For the active development branch and acceptance checklist, see [Development status](DEVELOPMENT_STATUS.md) and the [roadmap](ROADMAP.md).
+
 ## Local development
 
 The development database is PostgreSQL 17 with the pgvector extension (tested target: PostgreSQL 17.11 / pgvector 0.8.7). Run it in Docker Desktop. Keep the local `.env` file containing your PostgreSQL password out of Git; `.gitignore` excludes it.

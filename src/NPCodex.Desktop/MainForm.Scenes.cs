@@ -138,6 +138,8 @@ public sealed partial class MainForm
 
     private void WireSceneEvents()
     {
+        _worldDay.ValueChanged += (_, _) => InvalidateGeneratedDraft("Campaign day changed");
+        _worldTime.ValueChanged += (_, _) => InvalidateGeneratedDraft("Campaign time changed");
         _suggestNpcOpening.Click += async (_, _) =>
             await RunBusyAsync(SuggestNpcOpeningAsync);
     }

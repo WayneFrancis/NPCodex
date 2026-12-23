@@ -6,10 +6,10 @@ namespace NPCodex.AI;
 public sealed class ConversationEmbeddingService
 {
     private readonly NPCodexDatabase _database;
-    private readonly OllamaEmbeddingClient _client;
+    private readonly IEmbeddingModel _client;
 
     public ConversationEmbeddingService(
-        NPCodexDatabase database, OllamaEmbeddingClient client)
+        NPCodexDatabase database, IEmbeddingModel client)
     {
         _database = database;
         _client = client;
@@ -20,7 +20,7 @@ public sealed class ConversationEmbeddingService
         CancellationToken cancellationToken = default)
     {
         var pending = await _database.GetStatementsToEmbedAsync(
-            campaignId, OllamaEmbeddingClient.ModelName, limit, cancellationToken);
+            campaignId, _client.ModelName, limit, cancellationToken);
         var stored = 0;
         var skipped = 0;
         foreach (var statement in pending)
@@ -30,7 +30,7 @@ public sealed class ConversationEmbeddingService
                 statement.Content, cancellationToken);
             if (await _database.SaveStatementEmbeddingAsync(
                 campaignId, statement.Id, statement.Content,
-                OllamaEmbeddingClient.ModelName, embedding, cancellationToken))
+                _client.ModelName, embedding, cancellationToken))
                 stored++;
             else
                 skipped++;

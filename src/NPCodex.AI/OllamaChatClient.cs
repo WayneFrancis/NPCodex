@@ -9,7 +9,7 @@ namespace NPCodex.AI;
 /// Sends a single-turn, non-streaming chat request to a local Ollama model.
 /// Does not save any dialogue or send data to cloud endpoints by default.
 /// </summary>
-public sealed class OllamaChatClient : IDisposable
+public sealed class OllamaChatClient : IChatModel, IDisposable
 {
     private readonly HttpClient _client;
     public string ModelName { get; }
@@ -40,30 +40,9 @@ public sealed class OllamaChatClient : IDisposable
             string.IsNullOrWhiteSpace(userMessage))
             throw new ArgumentException("System and user messages are required.");
 
-        // The caller chooses a bounded set of recent PLUS relevant older
-        // approved turns. Do not silently discard older selected evidence.
-        // Unapproved AI suggestions never become part of model history.
-        var messages = new List<object>
-        {
-            new { role = "system", content = systemPrompt }
-        };
-        if (approvedHistory is not null)
-        {
-            foreach (var turn in approvedHistory.TakeLast(12))
-            {
-                var eventLabel = turn.WorldDay is int day
-                    ? $"[Prior exchange on campaign Day {day}" +
-                      (turn.WorldTime is TimeOnly time ? $" at {time:HH:mm}" : "") +
-                      "]\n" : "";
-                messages.Add(new
-                {
-                    role = "user",
-                    content = eventLabel + LimitTurn(turn.PlayerLine)
-                });
-                messages.Add(new { role = "assistant", content = LimitTurn(turn.NpcReply) });
-            }
-        }
-        messages.Add(new { role = "user", content = userMessage });
+        // Use the same formatted messages as the DM evidence inspector.
+        var messages = DialogueModelMessages.Build(systemPrompt, userMessage, approvedHistory)
+            .Select(message => new { role = message.Role, content = message.Content }).ToArray();
 
         var payload = new
         {
@@ -96,9 +75,6 @@ public sealed class OllamaChatClient : IDisposable
 
         return text;
     }
-
-    private static string LimitTurn(string content) =>
-        content.Length <= 650 ? content : content[..650] + "…";
 
     public void Dispose() => _client.Dispose();
 
